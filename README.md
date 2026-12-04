@@ -1,55 +1,58 @@
+**English** | [Русский](README.ru.md)
+
 # AutoQuests (Vencord Userplugin)
 
-Плагин для [Vencord](https://vencord.dev/), который автоматически принимает и выполняет поддерживаемые Discord Quests в безопасном темпе и отображает компактный виджет прогресса над кнопкой **Друзья**.
+A [Vencord](https://vencord.dev/) userplugin that automatically enrolls in and completes supported Discord Quests at a natural pace, displaying a compact progress widget above the **Friends** tab.
 
-## Возможности
+## Features
 
-- **Автопринятие и выполнение квестов:**
-  - `WATCH_VIDEO` / `WATCH_VIDEO_ON_MOBILE` — просмотр видео в реальном времени 1:1 с естественным разбросом (jitter) отправки прогресса.
-  - `PLAY_ON_DESKTOP` — эмуляция запуска игры с «хвостом» сессии (1–3 минуты после достижения 100%, без мгновенного закрытия).
-  - `STREAM_ON_DESKTOP` — отправка heartbeat в нативном темпе с хвостом сессии 1–3 минуты и корректным `terminal: true`.
-  - Квесты с активностями (`PLAY_ACTIVITY`) пропускаются.
-- **Фильтр наград Orbs (`rewardMode`):**
-  - Можно выбрать выполнение **только квестов с наградой Discord Orbs** (по умолчанию) или всех доступных квестов.
-  - Учитывает как базовый `orbQuantity`, так и Nitro-бонус `premiumOrbQuantity` через нативную функцию Discord.
-- **Защита от спама и rate limit:**
-  - Случайный интервал фоновых проверок (5–10 минут).
-  - Обработка `HTTP 429` (`retry_after`) при принятии квестов с автоматической паузой.
-- **Удобный интерфейс:**
-  - Карточка статуса и прогресс-бар в боковой панели над пунктом «Друзья».
-  - Уведомления о готовых наградах и быстрое открытие подтверждения по `Ctrl+Shift+Q` или `Alt+Q`.
+- **Automatic enrollment & completion:**
+  - `WATCH_VIDEO` / `WATCH_VIDEO_ON_MOBILE` — 1:1 real-time video pacing with randomized progress report jitter (~10–14s).
+  - `PLAY_ON_DESKTOP` — desktop game emulation with a randomized 1–3 minute session tail after reaching 100%.
+  - `STREAM_ON_DESKTOP` — native-paced heartbeat reporting with a 1–3 minute session tail and clean `terminal: true` shutdown.
+  - Activity quests (`PLAY_ACTIVITY`) are automatically skipped.
+- **Orbs reward filter (`rewardMode`):**
+  - Choose between completing **Discord Orbs quests only** (default) or **all available quests**.
+  - Accurately resolves both standard `orbQuantity` and Nitro `premiumOrbQuantity` via Discord's native helper.
+- **Rate-limit & anti-spam safeguards:**
+  - Randomized 5–10 minute background check intervals and debounced `QuestsStore` reactivity.
+  - Respects `HTTP 429` (`retry_after`) responses when enrolling in quests.
+- **Sidebar widget & shortcuts:**
+  - Built-in language switcher (`English` / `Русский`) in plugin settings.
+  - Compact status card with progress bar, ETA, manual refresh button, and claim trigger.
+  - Quick reward claim dialog via `Ctrl+Shift+Q` or `Alt+Q`.
 
-> **Важно:** Использование модификаций для автоматизации Discord Quests нарушает правила Discord и осуществляется на ваш страх и риск.
+> **Disclaimer:** Automating Discord Quests violates Discord's Terms of Service. Use at your own risk.
 
-## Установка на новом компьютере
+## Installation
 
-Предполагается, что у вас уже склонирован и настроен [Vencord](https://docs.vencord.dev/installing/custom-plugins/) из исходников.
+Make sure you have a source build of [Vencord](https://docs.vencord.dev/installing/custom-plugins/) set up.
 
 ```bash
-cd /путь/к/Vencord/src/userplugins
+cd /path/to/Vencord/src/userplugins
 git clone git@github.com:Giraf1k/autoQuests.git
-# или по HTTPS:
+# or via HTTPS:
 # git clone https://github.com/Giraf1k/autoQuests.git
 ```
 
-Затем соберите Vencord (при необходимости выполните `pnpm inject`):
+Build Vencord (and run `pnpm inject` if you haven't injected yet):
 
 ```bash
-cd /путь/к/Vencord
+cd /path/to/Vencord
 pnpm build --dev
 ```
 
-Перезапустите Discord и включите **AutoQuests** в `Настройки → Vencord → Plugins`.
+Restart Discord and enable **AutoQuests** in `Settings → Vencord → Plugins`.
 
-## Обновление
+## Updating
 
 ```bash
-cd /путь/к/Vencord/src/userplugins/autoQuests
+cd /path/to/Vencord/src/userplugins/autoQuests
 git pull
-cd /путь/к/Vencord
+cd /path/to/Vencord
 pnpm build --dev
 ```
 
-## Лицензия
+## License
 
-GPL-3.0-or-later
+[GPL-3.0-or-later](LICENSE)
