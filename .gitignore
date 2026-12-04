@@ -1,0 +1,17 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*.bak
+*~
+.vscode/
+.idea/
+
+# Logs & temp
+*.log
+npm-debug.log*
+pnpm-debug.log*
+node_modules/
+dist/
