@@ -29,7 +29,21 @@ const STRINGS = {
         claimTooltip: "Open human reward confirmation (Ctrl+Shift+Q or Alt+Q)",
         toastCheckingRewards: "Opening Quests page to check rewards...",
         toastOpeningConfirm: (count: number) => `Opening ${count} quest(s) for confirmation...`,
-        toastQuestReady: (name: string) => `Quest "${name}" is ready! Press Ctrl+Shift+Q to claim.`
+        toastQuestReady: (name: string) => `Quest "${name}" is ready! Press Ctrl+Shift+Q to claim.`,
+        settingsActiveModules: "Active quest types & filter",
+        settingsChipVideo: "Video",
+        settingsChipGames: "Games & Streams",
+        settingsChipActivity: "Activities",
+        settingsChipOrbsOnly: "Orbs only",
+        settingsChipAllRewards: "All rewards",
+        settingsStatusLabel: "Current status",
+        settingsStatusRunning: (name: string) => `Running: ${name}`,
+        settingsStatusReady: (count: number) => `Ready to claim: ${count}`,
+        settingsStatusDone: "Idle — no pending quests",
+        settingsStatusIdle: "Waiting for next check",
+        settingsNativeRestartHint: "Restart Discord completely to activate the native module for Activity quests.",
+        settingsBtnRefresh: "Check quests now",
+        settingsBtnOpenQuests: "Open Quests page"
     },
     ru: {
         taskGame: "Игра",
@@ -51,7 +65,21 @@ const STRINGS = {
         claimTooltip: "Открыть подтверждение наград (Ctrl+Shift+Q или Alt+Q)",
         toastCheckingRewards: "Открываем страницу квестов для проверки наград...",
         toastOpeningConfirm: (count: number) => `Открываем ${count} квест(ов) для подтверждения...`,
-        toastQuestReady: (name: string) => `Квест "${name}" готов! Нажмите Ctrl+Shift+Q для подтверждения.`
+        toastQuestReady: (name: string) => `Квест "${name}" готов! Нажмите Ctrl+Shift+Q для подтверждения.`,
+        settingsActiveModules: "Активные типы квестов и фильтр",
+        settingsChipVideo: "Видео",
+        settingsChipGames: "Игры и стримы",
+        settingsChipActivity: "Активности",
+        settingsChipOrbsOnly: "Только Orbs",
+        settingsChipAllRewards: "Все награды",
+        settingsStatusLabel: "Текущий статус",
+        settingsStatusRunning: (name: string) => `Выполняется: ${name}`,
+        settingsStatusReady: (count: number) => `Готово к сбору: ${count}`,
+        settingsStatusDone: "Ожидание — подходящих квестов нет",
+        settingsStatusIdle: "Ожидание следующей проверки",
+        settingsNativeRestartHint: "Полностью перезапустите Discord, чтобы активировать native-модуль для Activity-квестов.",
+        settingsBtnRefresh: "Проверить квесты сейчас",
+        settingsBtnOpenQuests: "Открыть страницу квестов"
     }
 } as const;
 

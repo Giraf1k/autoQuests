@@ -10,10 +10,11 @@ import { NavigationRouter, showToast, UserStore } from "@webpack/common";
 import { t } from "./i18n";
 import {
     ACTIVITY_ACHIEVEMENT_TASK,
+    GAME_TASKS,
     IGNORED_TASKS,
     logger,
     settings,
-    STANDARD_SUPPORTED_TASKS
+    VIDEO_TASKS
 } from "./settings";
 import type { TaskKind } from "./state";
 
@@ -99,10 +100,12 @@ function canRunActivityQuests(): boolean {
         && Boolean(VencordNative?.pluginHelpers?.AutoQuests?.authorizeActivity);
 }
 
-function getSupportedTasks(): readonly string[] {
-    return canRunActivityQuests()
-        ? [...STANDARD_SUPPORTED_TASKS, ACTIVITY_ACHIEVEMENT_TASK]
-        : STANDARD_SUPPORTED_TASKS;
+function getSupportedTasks(): string[] {
+    const tasks: string[] = [];
+    if (settings.store.completeVideoQuests) tasks.push(...VIDEO_TASKS);
+    if (settings.store.completeGameQuests) tasks.push(...GAME_TASKS);
+    if (canRunActivityQuests()) tasks.push(ACTIVITY_ACHIEVEMENT_TASK);
+    return tasks;
 }
 
 export function getQuestsStore(): any {
@@ -229,7 +232,7 @@ export function isIgnoredQuest(quest: DiscordQuest): boolean {
         if (gameTitle.includes("activity")) return true;
     }
 
-    if (settings.store.rewardMode === "orbs" && !hasOrbsReward(quest)) {
+    if (settings.store.skipNonOrbsRewards && !hasOrbsReward(quest)) {
         return true;
     }
 

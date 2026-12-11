@@ -8,8 +8,9 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { createRoot, React } from "@webpack/common";
 
 import { t } from "./i18n";
-import { claimAllQuests } from "./quests";
+import { claimAllQuests, openQuestsPage } from "./quests";
 import { checkAndRunQuests } from "./runners";
+import { settings } from "./settings";
 import { type TaskKind, useQuestState } from "./state";
 
 let domObserver: MutationObserver | null = null;
@@ -121,6 +122,83 @@ function QuestWidget() {
 }
 
 const SafeQuestWidget = ErrorBoundary.wrap(QuestWidget, { noop: true });
+
+export const SettingsOverview = ErrorBoundary.wrap(() => {
+    const state = useQuestState();
+    const {
+        completeVideoQuests,
+        completeGameQuests,
+        completeActivityQuests,
+        skipNonOrbsRewards
+    } = settings.use([
+        "language",
+        "completeVideoQuests",
+        "completeGameQuests",
+        "completeActivityQuests",
+        "skipNonOrbsRewards"
+    ]);
+    const str = t();
+    const hasNative = Boolean(VencordNative?.pluginHelpers?.AutoQuests?.authorizeActivity);
+
+    let statusText: string = str.settingsStatusIdle;
+    if (state.status === "running" && state.questName) {
+        statusText = str.settingsStatusRunning(state.questName);
+    } else if (state.readyCount && state.readyCount > 0) {
+        statusText = str.settingsStatusReady(state.readyCount);
+    } else if (state.status === "done") {
+        statusText = str.settingsStatusDone;
+    }
+
+    return (
+        <div className="vc-aquests-settings-panel">
+            <div className="vc-aquests-settings-row">
+                <span className="vc-aquests-settings-label">{str.settingsStatusLabel}</span>
+                <span className="vc-aquests-settings-status">{statusText}</span>
+            </div>
+
+            <div className="vc-aquests-settings-label" style={{ marginTop: 8, marginBottom: 6 }}>
+                {str.settingsActiveModules}
+            </div>
+            <div className="vc-aquests-chip-row">
+                <span className={`vc-aquests-chip ${completeVideoQuests ? "vc-aquests-chip-on" : ""}`}>
+                    {completeVideoQuests ? "●" : "○"} {str.settingsChipVideo}
+                </span>
+                <span className={`vc-aquests-chip ${completeGameQuests ? "vc-aquests-chip-on" : ""}`}>
+                    {completeGameQuests ? "●" : "○"} {str.settingsChipGames}
+                </span>
+                <span className={`vc-aquests-chip ${completeActivityQuests ? "vc-aquests-chip-warn" : ""}`}>
+                    {completeActivityQuests ? "●" : "○"} {str.settingsChipActivity}
+                </span>
+                <span className={`vc-aquests-chip ${skipNonOrbsRewards ? "vc-aquests-chip-accent" : "vc-aquests-chip-on"}`}>
+                    ◆ {skipNonOrbsRewards ? str.settingsChipOrbsOnly : str.settingsChipAllRewards}
+                </span>
+            </div>
+
+            {completeActivityQuests && !hasNative && (
+                <div className="vc-aquests-settings-warn">
+                    {str.settingsNativeRestartHint}
+                </div>
+            )}
+
+            <div className="vc-aquests-settings-actions">
+                <button
+                    type="button"
+                    className="vc-aquests-settings-btn"
+                    onClick={() => void checkAndRunQuests({ manual: true })}
+                >
+                    🔄 {str.settingsBtnRefresh}
+                </button>
+                <button
+                    type="button"
+                    className="vc-aquests-settings-btn"
+                    onClick={openQuestsPage}
+                >
+                    🎁 {str.settingsBtnOpenQuests}
+                </button>
+            </div>
+        </div>
+    );
+}, { noop: true });
 
 function mountWidget() {
     const friendsLink = document.querySelector('a[href="/channels/@me"]');

@@ -6,7 +6,7 @@
 
 import { type PluginNative } from "@utils/types";
 import { findByCodeLazy, findByPropsLazy, findLazy } from "@webpack";
-import { FluxDispatcher, RestAPI, showToast } from "@webpack/common";
+import { FluxDispatcher, RestAPI, showToast, UserStore } from "@webpack/common";
 
 import { t } from "./i18n";
 import {
@@ -37,9 +37,22 @@ let isChecking = false;
 let isStopped = false;
 let checkTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let storeDebounceId: ReturnType<typeof setTimeout> | null = null;
+let deauthTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let activeAbort: AbortController | null = null;
+let activeActivityAppId: string | null = null;
 let enrollBlockedUntil = 0;
 const notifiedQuests = new Set<string>();
+
+interface PendingDeauthEntry {
+    userId: string;
+    appId: string;
+    revokeAfter: number;
+}
+
+const PENDING_DEAUTH_STORAGE_KEY = "vc-autoquests-pending-deauth";
+const DEAUTH_MIN_DELAY_MS = 20 * 60_000;
+const DEAUTH_MAX_DELAY_MS = 45 * 60_000;
+const DEAUTH_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
 function getNative(): PluginNative<typeof import("./native")> | undefined {
     return VencordNative?.pluginHelpers?.AutoQuests as PluginNative<typeof import("./native")> | undefined;
@@ -328,6 +341,123 @@ async function waitWithCountdown(
     }
 }
 
+async function fetchOAuthTokens(): Promise<Array<{ id?: string; application?: { id?: string; }; }>> {
+    try {
+        const res = await RestAPI.get({ url: "/oauth2/tokens" });
+        return Array.isArray(res?.body) ? res.body : [];
+    } catch {
+        return [];
+    }
+}
+
+async function getApplicationGrantId(appId: string): Promise<string | null> {
+    const tokens = await fetchOAuthTokens();
+    const match = tokens.find(t => t?.application?.id === appId && typeof t?.id === "string");
+    return match?.id ?? null;
+}
+
+function loadPendingDeauths(): PendingDeauthEntry[] {
+    try {
+        const raw = localStorage.getItem(PENDING_DEAUTH_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter((e): e is PendingDeauthEntry =>
+            e != null &&
+            typeof e.userId === "string" &&
+            typeof e.appId === "string" &&
+            typeof e.revokeAfter === "number" &&
+            Number.isFinite(e.revokeAfter)
+        );
+    } catch {
+        return [];
+    }
+}
+
+function savePendingDeauths(entries: PendingDeauthEntry[]) {
+    try {
+        if (entries.length === 0) localStorage.removeItem(PENDING_DEAUTH_STORAGE_KEY);
+        else localStorage.setItem(PENDING_DEAUTH_STORAGE_KEY, JSON.stringify(entries));
+    } catch { }
+}
+
+function queueDeferredDeauth(appId: string) {
+    const userId = UserStore.getCurrentUser()?.id;
+    if (!userId) return;
+
+    const revokeAfter = Date.now() + randomInt(DEAUTH_MIN_DELAY_MS, DEAUTH_MAX_DELAY_MS);
+    const entries = loadPendingDeauths().filter(e => !(e.userId === userId && e.appId === appId));
+    entries.push({ userId, appId, revokeAfter });
+    savePendingDeauths(entries);
+    scheduleDeauthCheck();
+}
+
+function scheduleDeauthCheck(explicitDelayMs?: number) {
+    if (isStopped) return;
+    if (deauthTimeoutId) {
+        clearTimeout(deauthTimeoutId);
+        deauthTimeoutId = null;
+    }
+
+    const userId = UserStore.getCurrentUser()?.id;
+    if (!userId && explicitDelayMs == null) return;
+
+    let delay = explicitDelayMs;
+    if (delay == null) {
+        const mine = loadPendingDeauths().filter(e => e.userId === userId);
+        if (mine.length === 0) return;
+        const earliest = Math.min(...mine.map(e => e.revokeAfter));
+        delay = Math.max(5000, earliest - Date.now());
+    }
+
+    deauthTimeoutId = setTimeout(() => {
+        deauthTimeoutId = null;
+        void processPendingDeauths();
+    }, delay);
+}
+
+async function processPendingDeauths(): Promise<void> {
+    if (isStopped) return;
+    const userId = UserStore.getCurrentUser()?.id;
+    if (!userId) return;
+
+    const now = Date.now();
+    const allEntries = loadPendingDeauths().filter(e => now - e.revokeAfter < DEAUTH_MAX_AGE_MS);
+    const due = allEntries.filter(e => e.userId === userId && e.revokeAfter <= now && e.appId !== activeActivityAppId);
+
+    if (due.length === 0) {
+        savePendingDeauths(allEntries);
+        scheduleDeauthCheck();
+        return;
+    }
+
+    const tokens = await fetchOAuthTokens();
+    const processedKeys = new Set<string>();
+
+    for (const entry of due) {
+        if (isStopped) break;
+        const key = `${entry.userId}:${entry.appId}`;
+        const grantId = tokens.find(tok => tok?.application?.id === entry.appId && typeof tok?.id === "string")?.id;
+
+        if (!grantId) {
+            processedKeys.add(key);
+            continue;
+        }
+
+        try {
+            await RestAPI.del({ url: `/oauth2/tokens/${encodeURIComponent(grantId)}` });
+            processedKeys.add(key);
+            await sleep(randomInt(2000, 4000));
+        } catch (err) {
+            logger.warn(`Deferred OAuth token cleanup failed for app ${entry.appId}:`, err);
+        }
+    }
+
+    const remaining = allEntries.filter(e => !processedKeys.has(`${e.userId}:${e.appId}`));
+    savePendingDeauths(remaining);
+    scheduleDeauthCheck();
+}
+
 async function runAchievementQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortSignal): Promise<void> {
     const native = getNative();
     if (!native?.authorizeActivity || !native?.sendActivityProgress) {
@@ -356,100 +486,115 @@ async function runAchievementQuest(quest: DiscordQuest, meta: QuestMeta, signal:
     const instanceId = generateInstanceId();
     const userAgent = navigator.userAgent;
 
-    let proxyTicket: string | undefined;
+    activeActivityAppId = appId;
+    let hadAuthorization = true;
+    let createdNewAuthorization = false;
+
     try {
-        proxyTicket = (await getApplicationProxyTicket(appId))?.ticket;
-    } catch { }
-    if (signal.aborted) return;
-
-    // Authorize the activity once and keep the grant intact like a normal user session
-    let authCode: string | null = null;
-    try {
-        const query = new URLSearchParams({
-            client_id: appId,
-            response_type: "code",
-            scope: "identify applications.entitlements",
-            state: ""
-        });
-        const authRes = await RestAPI.post({
-            url: `/oauth2/authorize?${query.toString()}`,
-            body: { authorize: true }
-        });
-        const location = authRes?.body?.location;
-        authCode = location ? new URL(location).searchParams.get("code") : null;
-    } catch (err) {
-        logger.warn(`Activity OAuth2 authorization failed for "${meta.questName}":`, err);
-        markActivityQuestFailed(quest.id);
-        return;
-    }
-
-    if (!authCode || signal.aborted) {
-        if (!signal.aborted) markActivityQuestFailed(quest.id);
-        return;
-    }
-
-    const authResult = await native.authorizeActivity(appId, authCode, quest.id, instanceId, proxyTicket, userAgent);
-    if (signal.aborted) return;
-
-    if (!authResult.token) {
-        logger.warn(`Activity backend auth failed for "${meta.questName}": ${authResult.error}`);
-        // Mark unsupported/custom backends so we don't retry them in a loop
-        if (authResult.status && authResult.status >= 400 && authResult.status < 500) {
-            markActivityQuestFailed(quest.id);
-        }
-        return;
-    }
-
-    // Send progress step-by-step with realistic play intervals instead of 0 -> 100% instantly
-    let completedStep = currentStep;
-    for (let i = 0; i < stepDelays.length; i++) {
+        hadAuthorization = (await getApplicationGrantId(appId)) !== null;
         if (signal.aborted) return;
 
-        const nextStep = currentStep + i + 1;
-        const futureStepsSeconds = stepDelays.slice(i + 1).reduce((a, b) => a + b, 0) + tailSeconds;
+        let proxyTicket: string | undefined;
+        try {
+            proxyTicket = (await getApplicationProxyTicket(appId))?.ticket;
+        } catch { }
+        if (signal.aborted) return;
 
-        await waitWithCountdown(stepDelays[i], rem => {
-            setRunningProgress(meta.questName, completedStep, totalSteps, "activity", {
-                etaSeconds: rem + futureStepsSeconds,
-                isStepProgress: true
+        let authCode: string | null = null;
+        try {
+            const query = new URLSearchParams({
+                client_id: appId,
+                response_type: "code",
+                scope: "identify applications.entitlements",
+                state: ""
             });
-        }, signal);
+            const authRes = await RestAPI.post({
+                url: `/oauth2/authorize?${query.toString()}`,
+                body: { authorize: true }
+            });
+            const location = authRes?.body?.location;
+            authCode = location ? new URL(location).searchParams.get("code") : null;
+            createdNewAuthorization = Boolean(authCode) && !hadAuthorization;
+        } catch (err) {
+            logger.warn(`Activity OAuth2 authorization failed for "${meta.questName}":`, err);
+            markActivityQuestFailed(quest.id);
+            return;
+        }
 
+        if (!authCode || signal.aborted) {
+            if (!signal.aborted) markActivityQuestFailed(quest.id);
+            return;
+        }
+
+        const authResult = await native.authorizeActivity(appId, authCode, quest.id, instanceId, proxyTicket, userAgent);
         if (signal.aborted) return;
 
-        const progressRes = await native.sendActivityProgress(
-            appId,
-            authResult.token,
-            nextStep,
-            quest.id,
-            instanceId,
-            proxyTicket,
-            userAgent
-        );
-
-        if (!progressRes.success) {
-            logger.warn(`Activity progress step ${nextStep}/${totalSteps} failed for "${meta.questName}": ${progressRes.error}`);
-            if (progressRes.status && progressRes.status >= 400 && progressRes.status < 500) {
+        if (!authResult.token) {
+            logger.warn(`Activity backend auth failed for "${meta.questName}": ${authResult.error}`);
+            // Mark unsupported/custom backends so we don't retry them in a loop
+            if (authResult.status && authResult.status >= 400 && authResult.status < 500) {
                 markActivityQuestFailed(quest.id);
             }
             return;
         }
 
-        completedStep = nextStep;
-        setRunningProgress(meta.questName, completedStep, totalSteps, "activity", {
-            etaSeconds: futureStepsSeconds,
-            isStepProgress: true
-        });
-    }
+        // Send progress step-by-step with realistic play intervals instead of 0 -> 100% instantly
+        let completedStep = currentStep;
+        for (let i = 0; i < stepDelays.length; i++) {
+            if (signal.aborted) return;
 
-    // Natural session tail after reaching 100%
-    if (!signal.aborted) {
-        await waitWithCountdown(tailSeconds, rem => {
-            setRunningProgress(meta.questName, totalSteps, totalSteps, "tail", {
-                etaSeconds: rem,
+            const nextStep = currentStep + i + 1;
+            const futureStepsSeconds = stepDelays.slice(i + 1).reduce((a, b) => a + b, 0) + tailSeconds;
+
+            await waitWithCountdown(stepDelays[i], rem => {
+                setRunningProgress(meta.questName, completedStep, totalSteps, "activity", {
+                    etaSeconds: rem + futureStepsSeconds,
+                    isStepProgress: true
+                });
+            }, signal);
+
+            if (signal.aborted) return;
+
+            const progressRes = await native.sendActivityProgress(
+                appId,
+                authResult.token,
+                nextStep,
+                quest.id,
+                instanceId,
+                proxyTicket,
+                userAgent
+            );
+
+            if (!progressRes.success) {
+                logger.warn(`Activity progress step ${nextStep}/${totalSteps} failed for "${meta.questName}": ${progressRes.error}`);
+                if (progressRes.status && progressRes.status >= 400 && progressRes.status < 500) {
+                    markActivityQuestFailed(quest.id);
+                }
+                return;
+            }
+
+            completedStep = nextStep;
+            setRunningProgress(meta.questName, completedStep, totalSteps, "activity", {
+                etaSeconds: futureStepsSeconds,
                 isStepProgress: true
             });
-        }, signal);
+        }
+
+        // Natural session tail after reaching 100%
+        if (!signal.aborted) {
+            await waitWithCountdown(tailSeconds, rem => {
+                setRunningProgress(meta.questName, totalSteps, totalSteps, "tail", {
+                    etaSeconds: rem,
+                    isStepProgress: true
+                });
+            }, signal);
+        }
+    } finally {
+        if (activeActivityAppId === appId) activeActivityAppId = null;
+        // Schedule deferred OAuth cleanup (20-45 min later) instead of revoking immediately
+        if (createdNewAuthorization) {
+            queueDeferredDeauth(appId);
+        }
     }
 }
 
@@ -572,6 +717,7 @@ export async function checkAndRunQuests(options: { manual?: boolean; } = {}): Pr
 export function startRunner() {
     isStopped = false;
     scheduleNextCheck(randomInt(2500, 4000));
+    scheduleDeauthCheck(randomInt(12_000, 22_000));
 }
 
 export function stopRunner() {
@@ -584,8 +730,13 @@ export function stopRunner() {
         clearTimeout(storeDebounceId);
         storeDebounceId = null;
     }
+    if (deauthTimeoutId) {
+        clearTimeout(deauthTimeoutId);
+        deauthTimeoutId = null;
+    }
     activeAbort?.abort();
     activeAbort = null;
+    activeActivityAppId = null;
     isRunning = false;
     isChecking = false;
 }

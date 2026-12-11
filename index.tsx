@@ -9,7 +9,7 @@ import "./style.css";
 import definePlugin from "@utils/types";
 
 import { claimAllQuests, clearFailedActivityQuests, subscribeQuestsStore, unsubscribeQuestsStore } from "./quests";
-import { startWidgetMount, stopWidgetMount } from "./QuestWidget";
+import { SettingsOverview, startWidgetMount, stopWidgetMount } from "./QuestWidget";
 import { handleQuestsStoreChange, scheduleNextCheck, startRunner, stopRunner } from "./runners";
 import { setOnLanguageChange, setOnQuestSettingsChange, settings } from "./settings";
 import { notifyStateListeners, resetQuestState } from "./state";
@@ -28,9 +28,10 @@ function handleKeydown(e: KeyboardEvent) {
 
 export default definePlugin({
     name: "AutoQuests",
-    description: "Automatically enrolls in and completes Discord Quests at a natural pace (session tail, 429 backoff, Orbs filter, optional Activity quests). Ctrl+Shift+Q / Alt+Q to claim rewards.",
+    description: "Automatically enrolls in and completes Discord Quests at a natural pace (session tail, 429 backoff, Orbs filter, per-type toggles). Ctrl+Shift+Q / Alt+Q to claim rewards.",
     authors: [{ name: "Giraf1k", id: 831099667050922035n }],
     settings,
+    settingsAboutComponent: () => <SettingsOverview />,
 
     start() {
         setOnQuestSettingsChange(() => scheduleNextCheck(500));

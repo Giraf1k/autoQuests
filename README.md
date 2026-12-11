@@ -6,15 +6,12 @@ A [Vencord](https://vencord.dev/) userplugin that automatically enrolls in and c
 
 ## Features
 
-- **Automatic enrollment & completion:**
-  - `WATCH_VIDEO` / `WATCH_VIDEO_ON_MOBILE` — 1:1 real-time video pacing with randomized progress report jitter (~10–14s).
-  - `PLAY_ON_DESKTOP` — desktop game emulation with a randomized 1–3 minute session tail after reaching 100% (automatically deferred if you are already playing a real game).
-  - `STREAM_ON_DESKTOP` — native-paced heartbeat reporting with a 1–3 minute session tail and clean `terminal: true` shutdown.
-  - `ACHIEVEMENT_IN_ACTIVITY` (optional toggle, off by default, desktop only) — stepped background completion via `native.ts` with real client `User-Agent`, unique session `instance_id`, realistic per-step delays, session tail, and no suspicious instant OAuth token revocation.
+- **Per-type & reward toggles in settings:**
+  - **Skip Non-Orbs Rewards** (`skipNonOrbsRewards`, enabled by default) — skip avatar decorations/profile effects and complete only quests that grant Discord Orbs (accurately resolves both standard `orbQuantity` and Nitro `premiumOrbQuantity`).
+  - **Complete Video Quests** (`completeVideoQuests`) — `WATCH_VIDEO` / `WATCH_VIDEO_ON_MOBILE` at 1:1 real-time pace with randomized progress jitter (~10–14s).
+  - **Complete Game Quests** (`completeGameQuests`) — `PLAY_ON_DESKTOP` / `STREAM_ON_DESKTOP` with a randomized 1–3 minute session tail (automatically deferred while you play a real game).
+  - **Complete Activity Quests** (`completeActivityQuests`, off by default, desktop only) — `ACHIEVEMENT_IN_ACTIVITY` stepped background completion via `native.ts` with real client `User-Agent`, unique session `instance_id`, realistic per-step delays, session tail, and deferred OAuth cleanup (20–45 min later, persisted across restarts).
   - `PLAY_ACTIVITY` quests are skipped.
-- **Orbs reward filter (`rewardMode`):**
-  - Choose between completing **Discord Orbs quests only** (default) or **all available quests**.
-  - Accurately resolves both standard `orbQuantity` and Nitro `premiumOrbQuantity` via Discord's native helper.
 - **Rate-limit & anti-spam safeguards:**
   - Enrolls in **one quest at a time** right before running it (no batch enrollment).
   - Randomized 25–60s cooldown between consecutive quests, 5–10 minute idle checks, and debounced `QuestsStore` reactivity.

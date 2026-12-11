@@ -10,11 +10,14 @@ import { OptionType } from "@utils/types";
 
 export const logger = new Logger("AutoQuests");
 
-export const STANDARD_SUPPORTED_TASKS = [
+export const VIDEO_TASKS = [
     "WATCH_VIDEO",
-    "PLAY_ON_DESKTOP",
-    "STREAM_ON_DESKTOP",
     "WATCH_VIDEO_ON_MOBILE"
+] as const;
+
+export const GAME_TASKS = [
+    "PLAY_ON_DESKTOP",
+    "STREAM_ON_DESKTOP"
 ] as const;
 
 export const ACTIVITY_ACHIEVEMENT_TASK = "ACHIEVEMENT_IN_ACTIVITY" as const;
@@ -46,13 +49,26 @@ export const settings = definePluginSettings({
             onLanguageChange?.();
         }
     },
-    rewardMode: {
-        type: OptionType.SELECT,
-        description: "Which quests to auto-enroll and complete",
-        options: [
-            { label: "Orbs rewards only (skip decorations, etc.)", value: "orbs", default: true },
-            { label: "All available quests", value: "all" }
-        ],
+    skipNonOrbsRewards: {
+        type: OptionType.BOOLEAN,
+        description: "Skip quests without Discord Orbs rewards (avatar decorations, profile effects, etc.)",
+        default: true,
+        onChange: () => {
+            onQuestSettingsChange?.();
+        }
+    },
+    completeVideoQuests: {
+        type: OptionType.BOOLEAN,
+        description: "Auto-complete Video quests (WATCH_VIDEO / WATCH_VIDEO_ON_MOBILE) at 1:1 real-time pace",
+        default: true,
+        onChange: () => {
+            onQuestSettingsChange?.();
+        }
+    },
+    completeGameQuests: {
+        type: OptionType.BOOLEAN,
+        description: "Auto-complete Game & Stream quests (PLAY_ON_DESKTOP / STREAM_ON_DESKTOP) with 1–3 min session tail",
+        default: true,
         onChange: () => {
             onQuestSettingsChange?.();
         }

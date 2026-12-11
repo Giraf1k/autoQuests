@@ -203,3 +203,109 @@
     color: var(--text-muted, #949ba4);
     font-size: 11px;
 }
+
+.vc-aquests-settings-panel {
+    background: var(--background-secondary, #2b2d31);
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    color: var(--text-normal, #dbdee1);
+    font-size: 13px;
+}
+
+.vc-aquests-settings-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.vc-aquests-settings-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-aquests-settings-status {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--header-primary, #f2f3f5);
+    text-align: right;
+}
+
+.vc-aquests-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.vc-aquests-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    background: var(--background-tertiary, #1e1f22);
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-aquests-chip-on {
+    border-color: rgba(35, 165, 90, 0.45);
+    background: rgba(35, 165, 90, 0.12);
+    color: var(--header-primary, #f2f3f5);
+}
+
+.vc-aquests-chip-accent {
+    border-color: var(--brand-500, #5865f2);
+    background: rgba(88, 101, 242, 0.14);
+    color: var(--header-primary, #f2f3f5);
+}
+
+.vc-aquests-chip-warn {
+    border-color: rgba(240, 178, 50, 0.5);
+    background: rgba(240, 178, 50, 0.12);
+    color: var(--header-primary, #f2f3f5);
+}
+
+.vc-aquests-settings-warn {
+    margin-top: 8px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    background: rgba(240, 178, 50, 0.12);
+    border: 1px solid rgba(240, 178, 50, 0.35);
+    color: #f0b232;
+    font-size: 12px;
+}
+
+.vc-aquests-settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.vc-aquests-settings-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+    background: var(--background-tertiary, #1e1f22);
+    color: var(--text-normal, #dbdee1);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.vc-aquests-settings-btn:hover {
+    background: var(--background-modifier-hover, rgba(255, 255, 255, 0.1));
+    color: #ffffff;
+}
