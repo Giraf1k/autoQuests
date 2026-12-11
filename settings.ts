@@ -10,23 +10,24 @@ import { OptionType } from "@utils/types";
 
 export const logger = new Logger("AutoQuests");
 
-// Exclude PLAY_ACTIVITY: activity quests require real user interaction
-export const SUPPORTED_TASKS = [
+export const STANDARD_SUPPORTED_TASKS = [
     "WATCH_VIDEO",
     "PLAY_ON_DESKTOP",
     "STREAM_ON_DESKTOP",
     "WATCH_VIDEO_ON_MOBILE"
 ] as const;
 
+export const ACTIVITY_ACHIEVEMENT_TASK = "ACHIEVEMENT_IN_ACTIVITY" as const;
+
 export const IGNORED_TASKS = [
     "PLAY_ACTIVITY"
 ] as const;
 
-let onRewardModeChange: (() => void) | null = null;
+let onQuestSettingsChange: (() => void) | null = null;
 let onLanguageChange: (() => void) | null = null;
 
-export function setOnRewardModeChange(cb: (() => void) | null) {
-    onRewardModeChange = cb;
+export function setOnQuestSettingsChange(cb: (() => void) | null) {
+    onQuestSettingsChange = cb;
 }
 
 export function setOnLanguageChange(cb: (() => void) | null) {
@@ -53,7 +54,15 @@ export const settings = definePluginSettings({
             { label: "All available quests", value: "all" }
         ],
         onChange: () => {
-            onRewardModeChange?.();
+            onQuestSettingsChange?.();
+        }
+    },
+    completeActivityQuests: {
+        type: OptionType.BOOLEAN,
+        description: "Auto-complete Activity achievement quests (ACHIEVEMENT_IN_ACTIVITY) with realistic stepped delays (desktop only, higher detection risk)",
+        default: false,
+        onChange: () => {
+            onQuestSettingsChange?.();
         }
     }
 });

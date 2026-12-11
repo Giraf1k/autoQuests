@@ -4,26 +4,33 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { findByPropsLazy, findLazy } from "@webpack";
+import { type PluginNative } from "@utils/types";
+import { findByCodeLazy, findByPropsLazy, findLazy } from "@webpack";
 import { FluxDispatcher, RestAPI, showToast } from "@webpack/common";
 
 import { t } from "./i18n";
 import {
     type DiscordQuest,
     getAllQuests,
+    getPrimaryTaskName,
     getQuestMeta,
     getReadyQuests,
     isQuestEnrollable,
     isQuestRunnable,
+    markActivityQuestFailed,
     type QuestMeta,
     refreshQuestsFromServer
 } from "./quests";
-import { logger } from "./settings";
+import { ACTIVITY_ACHIEVEMENT_TASK, logger } from "./settings";
 import { setQuestState, setRunningProgress, syncReadyState } from "./state";
 
 const RunningGameStore = findByPropsLazy("getRunningGames", "getGameForPID");
 const ChannelStore = findLazy(m => m?.__proto__?.getAllThreadsForParent || m?.getSortedPrivateChannels);
 const GuildChannelStore = findByPropsLazy("getSFWDefaultChannel", "getAllGuilds");
+const getApplicationProxyTicket = findByCodeLazy(".expiresAt>", ".ticket;") as (
+    applicationId: string,
+    channelId?: string
+) => Promise<{ prefetched: boolean; ticket: string; }>;
 
 let isRunning = false;
 let isChecking = false;
@@ -34,8 +41,19 @@ let activeAbort: AbortController | null = null;
 let enrollBlockedUntil = 0;
 const notifiedQuests = new Set<string>();
 
+function getNative(): PluginNative<typeof import("./native")> | undefined {
+    return VencordNative?.pluginHelpers?.AutoQuests as PluginNative<typeof import("./native")> | undefined;
+}
+
 function randomInt(min: number, max: number): number {
     return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function generateInstanceId(): string {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    return `cl-${Date.now()}-${hex}`;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -56,6 +74,22 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     });
 }
 
+function hasRealRunningGame(): boolean {
+    try {
+        const games = RunningGameStore?.getRunningGames?.();
+        return Array.isArray(games) && games.length > 0;
+    } catch {
+        return false;
+    }
+}
+
+function canRunQuestNow(quest: DiscordQuest, realGameActive: boolean): boolean {
+    if (realGameActive && getPrimaryTaskName(quest) === "PLAY_ON_DESKTOP") {
+        return false;
+    }
+    return true;
+}
+
 function getRetryAfterSeconds(error: any): number | null {
     const retryAfter = error?.body?.retry_after
         ?? error?.body?.retryAfter
@@ -67,35 +101,30 @@ function getRetryAfterSeconds(error: any): number | null {
         : null;
 }
 
-async function enrollAvailableQuests(quests: DiscordQuest[], signal?: AbortSignal): Promise<boolean> {
-    if (Date.now() < enrollBlockedUntil) return false;
-    let enrolledAny = false;
+async function enrollSingleQuest(quest: DiscordQuest, signal?: AbortSignal): Promise<boolean> {
+    if (isStopped || signal?.aborted || Date.now() < enrollBlockedUntil) return false;
 
-    for (const q of quests) {
-        if (isStopped || signal?.aborted || Date.now() < enrollBlockedUntil) break;
-        if (!isQuestEnrollable(q)) continue;
+    try {
+        await RestAPI.post({
+            url: `/quests/${quest.id}/enroll`,
+            body: { location: 11, is_targeted: false }
+        });
+        // Brief natural delay before starting the enrolled quest
+        await sleep(randomInt(2000, 4200), signal);
+        return true;
+    } catch (err: any) {
+        const status = err?.status ?? err?.httpStatus ?? null;
+        const retryAfter = getRetryAfterSeconds(err);
 
-        try {
-            await RestAPI.post({
-                url: `/quests/${q.id}/enroll`,
-                body: { location: 11, is_targeted: false }
-            });
-            enrolledAny = true;
-            await sleep(randomInt(1200, 2800), signal);
-        } catch (err: any) {
-            const status = err?.status ?? err?.httpStatus ?? null;
-            const retryAfter = getRetryAfterSeconds(err);
-
-            if (status === 429 || retryAfter !== null) {
-                const cooldownMs = (retryAfter ?? 60) * 1000 + randomInt(1000, 3000);
-                enrollBlockedUntil = Math.max(enrollBlockedUntil, Date.now() + cooldownMs);
-                logger.warn(`Rate limit (429) on quest enroll, pausing for ${Math.ceil(cooldownMs / 1000)}s`);
-                break;
-            }
+        if (status === 429 || retryAfter !== null) {
+            const cooldownMs = (retryAfter ?? 60) * 1000 + randomInt(1000, 3000);
+            enrollBlockedUntil = Math.max(enrollBlockedUntil, Date.now() + cooldownMs);
+            logger.warn(`Rate limit (429) on quest enroll, pausing for ${Math.ceil(cooldownMs / 1000)}s`);
+        } else {
+            logger.warn(`Failed to enroll in quest ${quest.id}:`, err);
         }
+        return false;
     }
-
-    return enrolledAny;
 }
 
 function notifyReadyQuests(): DiscordQuest[] {
@@ -142,9 +171,11 @@ async function runVideoQuest(quest: DiscordQuest, meta: QuestMeta, signal: Abort
 }
 
 async function runPlayQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortSignal): Promise<void> {
+    if (hasRealRunningGame()) return;
+
     const pid = randomInt(1000, 31000);
     const res = await RestAPI.get({ url: `/applications/public?application_ids=${meta.appId}` });
-    if (signal.aborted) return;
+    if (signal.aborted || hasRealRunningGame()) return;
 
     const appData = res.body?.[0];
     const resolvedName = appData?.name || meta.appName;
@@ -283,6 +314,145 @@ async function runStreamQuest(quest: DiscordQuest, meta: QuestMeta, signal: Abor
     }
 }
 
+async function waitWithCountdown(
+    totalSeconds: number,
+    onTick: (remainingSeconds: number) => void,
+    signal: AbortSignal
+): Promise<void> {
+    const endAt = Date.now() + totalSeconds * 1000;
+    while (!signal.aborted) {
+        const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+        onTick(remaining);
+        if (remaining <= 0) break;
+        await sleep(Math.min(1000, Math.max(100, endAt - Date.now())), signal);
+    }
+}
+
+async function runAchievementQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortSignal): Promise<void> {
+    const native = getNative();
+    if (!native?.authorizeActivity || !native?.sendActivityProgress) {
+        logger.warn("AutoQuests native helper unavailable; restart Discord completely to enable Activity quests.");
+        return;
+    }
+
+    const appId = meta.appId;
+    if (!/^[1-9]\d{0,19}$/.test(appId)) {
+        logger.warn(`Invalid activity appId for quest "${meta.questName}": ${appId}`);
+        markActivityQuestFailed(quest.id);
+        return;
+    }
+
+    const totalSteps = Math.max(1, Math.round(meta.target));
+    const currentStep = Math.max(0, Math.min(totalSteps, Math.floor(meta.progress)));
+    if (currentStep >= totalSteps) return;
+
+    const remainingSteps = totalSteps - currentStep;
+    const stepDelays = Array.from({ length: remainingSteps }, (_, idx) => {
+        if (totalSteps === 1) return randomInt(65, 145);
+        return idx === 0 ? randomInt(40, 80) : randomInt(45, 100);
+    });
+    const tailSeconds = randomInt(25, 55);
+
+    const instanceId = generateInstanceId();
+    const userAgent = navigator.userAgent;
+
+    let proxyTicket: string | undefined;
+    try {
+        proxyTicket = (await getApplicationProxyTicket(appId))?.ticket;
+    } catch { }
+    if (signal.aborted) return;
+
+    // Authorize the activity once and keep the grant intact like a normal user session
+    let authCode: string | null = null;
+    try {
+        const query = new URLSearchParams({
+            client_id: appId,
+            response_type: "code",
+            scope: "identify applications.entitlements",
+            state: ""
+        });
+        const authRes = await RestAPI.post({
+            url: `/oauth2/authorize?${query.toString()}`,
+            body: { authorize: true }
+        });
+        const location = authRes?.body?.location;
+        authCode = location ? new URL(location).searchParams.get("code") : null;
+    } catch (err) {
+        logger.warn(`Activity OAuth2 authorization failed for "${meta.questName}":`, err);
+        markActivityQuestFailed(quest.id);
+        return;
+    }
+
+    if (!authCode || signal.aborted) {
+        if (!signal.aborted) markActivityQuestFailed(quest.id);
+        return;
+    }
+
+    const authResult = await native.authorizeActivity(appId, authCode, quest.id, instanceId, proxyTicket, userAgent);
+    if (signal.aborted) return;
+
+    if (!authResult.token) {
+        logger.warn(`Activity backend auth failed for "${meta.questName}": ${authResult.error}`);
+        // Mark unsupported/custom backends so we don't retry them in a loop
+        if (authResult.status && authResult.status >= 400 && authResult.status < 500) {
+            markActivityQuestFailed(quest.id);
+        }
+        return;
+    }
+
+    // Send progress step-by-step with realistic play intervals instead of 0 -> 100% instantly
+    let completedStep = currentStep;
+    for (let i = 0; i < stepDelays.length; i++) {
+        if (signal.aborted) return;
+
+        const nextStep = currentStep + i + 1;
+        const futureStepsSeconds = stepDelays.slice(i + 1).reduce((a, b) => a + b, 0) + tailSeconds;
+
+        await waitWithCountdown(stepDelays[i], rem => {
+            setRunningProgress(meta.questName, completedStep, totalSteps, "activity", {
+                etaSeconds: rem + futureStepsSeconds,
+                isStepProgress: true
+            });
+        }, signal);
+
+        if (signal.aborted) return;
+
+        const progressRes = await native.sendActivityProgress(
+            appId,
+            authResult.token,
+            nextStep,
+            quest.id,
+            instanceId,
+            proxyTicket,
+            userAgent
+        );
+
+        if (!progressRes.success) {
+            logger.warn(`Activity progress step ${nextStep}/${totalSteps} failed for "${meta.questName}": ${progressRes.error}`);
+            if (progressRes.status && progressRes.status >= 400 && progressRes.status < 500) {
+                markActivityQuestFailed(quest.id);
+            }
+            return;
+        }
+
+        completedStep = nextStep;
+        setRunningProgress(meta.questName, completedStep, totalSteps, "activity", {
+            etaSeconds: futureStepsSeconds,
+            isStepProgress: true
+        });
+    }
+
+    // Natural session tail after reaching 100%
+    if (!signal.aborted) {
+        await waitWithCountdown(tailSeconds, rem => {
+            setRunningProgress(meta.questName, totalSteps, totalSteps, "tail", {
+                etaSeconds: rem,
+                isStepProgress: true
+            });
+        }, signal);
+    }
+}
+
 export function scheduleNextCheck(delayMs?: number) {
     if (isStopped) return;
     if (checkTimeoutId) clearTimeout(checkTimeoutId);
@@ -295,9 +465,10 @@ export function scheduleNextCheck(delayMs?: number) {
 export function handleQuestsStoreChange() {
     syncReadyState();
 
-    // Реагируем на появление новых доступных квестов в сторе без сетевого спама (debounce 2.5с)
+    // React to newly arrived quests in the store without spamming network requests (2.5s debounce)
     if (isStopped || isRunning || isChecking) return;
-    const hasPending = getAllQuests().some(q => isQuestEnrollable(q) || isQuestRunnable(q));
+    const realGameActive = hasRealRunningGame();
+    const hasPending = getAllQuests().some(q => (isQuestEnrollable(q) || isQuestRunnable(q)) && canRunQuestNow(q, realGameActive));
     if (!hasPending) return;
 
     if (storeDebounceId) clearTimeout(storeDebounceId);
@@ -324,15 +495,6 @@ export async function checkAndRunQuests(options: { manual?: boolean; } = {}): Pr
             return;
         }
 
-        const enrolledAny = await enrollAvailableQuests(allQuests);
-        if (isStopped) return;
-
-        // Перечитываем стор после enroll, чтобы сразу увидеть принятые квесты
-        if (enrolledAny) {
-            await sleep(500);
-            allQuests = getAllQuests();
-        }
-
         const readyQuests = notifyReadyQuests();
 
         if (isRunning) {
@@ -341,7 +503,25 @@ export async function checkAndRunQuests(options: { manual?: boolean; } = {}): Pr
             return;
         }
 
-        const activeQuest = allQuests.find(isQuestRunnable);
+        const realGameActive = hasRealRunningGame();
+
+        // 1. Prefer an already enrolled quest we can safely run right now
+        let activeQuest = allQuests.find(q => isQuestRunnable(q) && canRunQuestNow(q, realGameActive));
+
+        // 2. Otherwise enroll only the single next quest we intend to run now (no batch enrolling)
+        if (!activeQuest) {
+            const nextToEnroll = allQuests.find(q => isQuestEnrollable(q) && canRunQuestNow(q, realGameActive));
+            if (nextToEnroll) {
+                const enrolled = await enrollSingleQuest(nextToEnroll);
+                if (isStopped) return;
+                if (enrolled) {
+                    allQuests = getAllQuests();
+                    activeQuest = allQuests.find(q => q.id === nextToEnroll.id && isQuestRunnable(q))
+                        ?? allQuests.find(q => isQuestRunnable(q) && canRunQuestNow(q, hasRealRunningGame()));
+                }
+            }
+        }
+
         if (!activeQuest) {
             const fallbackName = t().taskQuest;
             const readyQuestNames = readyQuests.map(q => q.config?.messages?.questName ?? fallbackName);
@@ -359,7 +539,9 @@ export async function checkAndRunQuests(options: { manual?: boolean; } = {}): Pr
         isRunning = true;
         isChecking = false;
 
-        setRunningProgress(meta.questName, meta.progress, meta.target, meta.taskKind);
+        setRunningProgress(meta.questName, meta.progress, meta.target, meta.taskKind, {
+            isStepProgress: meta.taskKind === "activity"
+        });
 
         try {
             if (meta.taskName === "WATCH_VIDEO" || meta.taskName === "WATCH_VIDEO_ON_MOBILE") {
@@ -368,13 +550,16 @@ export async function checkAndRunQuests(options: { manual?: boolean; } = {}): Pr
                 await runPlayQuest(activeQuest, meta, controller.signal);
             } else if (meta.taskName === "STREAM_ON_DESKTOP") {
                 await runStreamQuest(activeQuest, meta, controller.signal);
+            } else if (meta.taskName === ACTIVITY_ACHIEVEMENT_TASK) {
+                await runAchievementQuest(activeQuest, meta, controller.signal);
             }
         } catch (e) {
             logger.error("Quest execution failed:", e);
         } finally {
             if (activeAbort === controller) activeAbort = null;
             isRunning = false;
-            if (!isStopped) scheduleNextCheck(randomInt(2000, 5000));
+            // Randomized pause up to 1 minute between consecutive quests
+            if (!isStopped) scheduleNextCheck(randomInt(25_000, 60_000));
         }
     } catch (e) {
         logger.error("checkAndRunQuests failed:", e);

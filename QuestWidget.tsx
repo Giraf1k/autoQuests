@@ -23,6 +23,7 @@ function getTaskLabel(kind?: TaskKind): string {
         case "video": return str.taskVideo;
         case "play": return str.taskGame;
         case "stream": return str.taskStream;
+        case "activity": return str.taskActivity;
         case "tail": return str.taskTail;
         default: return str.taskQuest;
     }
@@ -33,6 +34,12 @@ function QuestWidget() {
     const str = t();
     const hasReady = state.readyCount != null && state.readyCount > 0;
     const percent = state.total ? Math.min(100, Math.floor(((state.progress ?? 0) / state.total) * 100)) : 0;
+    const remainingSeconds = state.etaSeconds != null
+        ? state.etaSeconds
+        : state.total
+            ? Math.max(0, state.total - (state.progress ?? 0))
+            : 0;
+    const isFinishing = state.taskKind === "tail" || (state.total != null && (state.progress ?? 0) >= state.total);
 
     return (
         <div className={`vc-aquests-card ${state.status === "running" ? "vc-aquests-card-running" : hasReady ? "vc-aquests-card-ready" : ""}`}>
@@ -44,9 +51,9 @@ function QuestWidget() {
                 <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                     {state.status === "running" && state.total && (
                         <span className="vc-aquests-time">
-                            {state.progress && state.progress >= state.total
+                            {isFinishing
                                 ? str.finishing
-                                : str.etaMin(Math.max(1, Math.ceil((state.total - (state.progress ?? 0)) / 60)))}
+                                : str.etaMin(Math.max(1, Math.ceil(remainingSeconds / 60)))}
                         </span>
                     )}
                     <button
@@ -71,7 +78,9 @@ function QuestWidget() {
 
                     <div className="vc-aquests-stats">
                         <span>{getTaskLabel(state.taskKind)}</span>
-                        <span>{Math.min(state.progress ?? 0, state.total)}/{state.total}{str.secondsSuffix} ({percent}%)</span>
+                        <span>
+                            {Math.min(state.progress ?? 0, state.total)}/{state.total}{state.isStepProgress ? "" : str.secondsSuffix} ({percent}%)
+                        </span>
                     </div>
                 </>
             )}

@@ -8,7 +8,13 @@ import { find, findByCodeLazy, findLazy } from "@webpack";
 import { NavigationRouter, showToast, UserStore } from "@webpack/common";
 
 import { t } from "./i18n";
-import { IGNORED_TASKS, logger, settings, SUPPORTED_TASKS } from "./settings";
+import {
+    ACTIVITY_ACHIEVEMENT_TASK,
+    IGNORED_TASKS,
+    logger,
+    settings,
+    STANDARD_SUPPORTED_TASKS
+} from "./settings";
 import type { TaskKind } from "./state";
 
 export interface QuestTaskInfo {
@@ -78,6 +84,26 @@ const fetchCurrentQuestsNative = findByCodeLazy("QUESTS_FETCH_CURRENT_QUESTS_BEG
 let cachedQuestsStore: any = null;
 let storeChangeHandler: (() => void) | null = null;
 let isStoreListenerAttached = false;
+const failedActivityQuests = new Set<string>();
+
+export function markActivityQuestFailed(questId: string) {
+    failedActivityQuests.add(questId);
+}
+
+export function clearFailedActivityQuests() {
+    failedActivityQuests.clear();
+}
+
+function canRunActivityQuests(): boolean {
+    return settings.store.completeActivityQuests
+        && Boolean(VencordNative?.pluginHelpers?.AutoQuests?.authorizeActivity);
+}
+
+function getSupportedTasks(): readonly string[] {
+    return canRunActivityQuests()
+        ? [...STANDARD_SUPPORTED_TASKS, ACTIVITY_ACHIEVEMENT_TASK]
+        : STANDARD_SUPPORTED_TASKS;
+}
 
 export function getQuestsStore(): any {
     if (cachedQuestsStore) return cachedQuestsStore;
@@ -174,22 +200,34 @@ export function hasOrbsReward(quest: DiscordQuest): boolean {
     return rewards.some(r => {
         if (typeof r?.orbQuantity === "number" && r.orbQuantity > 0) return true;
         if (hasNitro && typeof r?.premiumOrbQuantity === "number" && r.premiumOrbQuantity > 0) return true;
-        // type === 4 соответствует виртуальной валюте (Discord Orbs)
+        // type === 4 corresponds to virtual currency (Discord Orbs)
         if (r?.type === 4) return true;
         const name = `${r?.messages?.name ?? ""} ${r?.messages?.nameWithArticle ?? ""}`.toLowerCase();
         return name.includes("orb") || name.includes("орб");
     });
 }
 
+export function getPrimaryTaskName(quest: DiscordQuest): string {
+    const tasks = quest.config?.taskConfig?.tasks ?? quest.config?.taskConfigV2?.tasks ?? {};
+    const supported = getSupportedTasks();
+    return supported.find(t => tasks[t] != null) ?? Object.keys(tasks)[0] ?? "";
+}
+
 export function isIgnoredQuest(quest: DiscordQuest): boolean {
     const taskConfig = quest.config?.taskConfig ?? quest.config?.taskConfigV2 ?? {};
-    const taskKeys = Object.keys(taskConfig.tasks ?? {});
+    const tasks = taskConfig.tasks ?? {};
+    const taskKeys = Object.keys(tasks);
 
     if (taskKeys.some(t => (IGNORED_TASKS as readonly string[]).includes(t))) return true;
     if (taskConfig.taskType === "PLAY_ACTIVITY") return true;
 
-    const gameTitle = quest.config?.messages?.gameTitle?.toLowerCase() ?? "";
-    if (gameTitle.includes("activity")) return true;
+    const isActivityAchievement = tasks[ACTIVITY_ACHIEVEMENT_TASK] != null;
+    if (isActivityAchievement) {
+        if (!canRunActivityQuests() || failedActivityQuests.has(quest.id)) return true;
+    } else {
+        const gameTitle = quest.config?.messages?.gameTitle?.toLowerCase() ?? "";
+        if (gameTitle.includes("activity")) return true;
+    }
 
     if (settings.store.rewardMode === "orbs" && !hasOrbsReward(quest)) {
         return true;
@@ -200,7 +238,7 @@ export function isIgnoredQuest(quest: DiscordQuest): boolean {
 
 export function isQuestSupported(quest: DiscordQuest): boolean {
     const tasks = quest.config?.taskConfig?.tasks ?? quest.config?.taskConfigV2?.tasks ?? {};
-    return SUPPORTED_TASKS.some(t => tasks[t] != null);
+    return getSupportedTasks().some(t => tasks[t] != null);
 }
 
 export function isQuestExpired(quest: DiscordQuest): boolean {
@@ -226,22 +264,27 @@ export function isQuestRunnable(quest: DiscordQuest): boolean {
 export function getQuestMeta(quest: DiscordQuest): QuestMeta {
     const taskConfig = quest.config?.taskConfig ?? quest.config?.taskConfigV2 ?? {};
     const tasks = taskConfig.tasks ?? {};
-    const taskName = SUPPORTED_TASKS.find(x => tasks[x] != null) ?? Object.keys(tasks)[0] ?? "";
+    const taskName = getPrimaryTaskName(quest);
     const taskObj = tasks[taskName] ?? {};
 
     let taskKind: TaskKind = "play";
     if (taskName === "WATCH_VIDEO" || taskName === "WATCH_VIDEO_ON_MOBILE") taskKind = "video";
     else if (taskName === "STREAM_ON_DESKTOP") taskKind = "stream";
+    else if (taskName === ACTIVITY_ACHIEVEMENT_TASK) taskKind = "activity";
 
-    const target = taskObj.target ?? taskObj.durationSeconds ?? taskObj.goal ?? 900;
+    const defaultTarget = taskKind === "activity" ? 1 : 900;
+    const target = taskObj.target ?? taskObj.durationSeconds ?? taskObj.goal ?? defaultTarget;
     const progress = quest.userStatus?.progress?.[taskName]?.value
         ?? quest.userStatus?.progress?.[taskName]?.progress
         ?? 0;
 
-    const appId = quest.config?.application?.id
-        ?? taskObj.applications?.[0]?.id
-        ?? quest.config?.rewardsConfig?.rewards?.[0]?.applicationId
-        ?? quest.id;
+    // For ACHIEVEMENT_IN_ACTIVITY the embedded app ID lives on task.applications[0]
+    const appId = taskKind === "activity"
+        ? (taskObj.applications?.[0]?.id ?? quest.config?.application?.id ?? quest.id)
+        : (quest.config?.application?.id
+            ?? taskObj.applications?.[0]?.id
+            ?? quest.config?.rewardsConfig?.rewards?.[0]?.applicationId
+            ?? quest.id);
 
     const appName = quest.config?.application?.name
         ?? quest.config?.messages?.gameTitle

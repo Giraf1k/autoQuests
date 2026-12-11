@@ -8,10 +8,10 @@ import "./style.css";
 
 import definePlugin from "@utils/types";
 
-import { claimAllQuests, subscribeQuestsStore, unsubscribeQuestsStore } from "./quests";
+import { claimAllQuests, clearFailedActivityQuests, subscribeQuestsStore, unsubscribeQuestsStore } from "./quests";
 import { startWidgetMount, stopWidgetMount } from "./QuestWidget";
 import { handleQuestsStoreChange, scheduleNextCheck, startRunner, stopRunner } from "./runners";
-import { setOnLanguageChange, setOnRewardModeChange, settings } from "./settings";
+import { setOnLanguageChange, setOnQuestSettingsChange, settings } from "./settings";
 import { notifyStateListeners, resetQuestState } from "./state";
 
 function handleKeydown(e: KeyboardEvent) {
@@ -28,12 +28,12 @@ function handleKeydown(e: KeyboardEvent) {
 
 export default definePlugin({
     name: "AutoQuests",
-    description: "Automatically enrolls in and completes Discord Quests at a natural pace (session tail, 429 backoff, Orbs filter). Ctrl+Shift+Q / Alt+Q to claim rewards.",
+    description: "Automatically enrolls in and completes Discord Quests at a natural pace (session tail, 429 backoff, Orbs filter, optional Activity quests). Ctrl+Shift+Q / Alt+Q to claim rewards.",
     authors: [{ name: "Giraf1k", id: 831099667050922035n }],
     settings,
 
     start() {
-        setOnRewardModeChange(() => scheduleNextCheck(500));
+        setOnQuestSettingsChange(() => scheduleNextCheck(500));
         setOnLanguageChange(() => notifyStateListeners());
         window.addEventListener("keydown", handleKeydown, true);
         subscribeQuestsStore(handleQuestsStoreChange);
@@ -42,12 +42,13 @@ export default definePlugin({
     },
 
     stop() {
-        setOnRewardModeChange(null);
+        setOnQuestSettingsChange(null);
         setOnLanguageChange(null);
         window.removeEventListener("keydown", handleKeydown, true);
         stopRunner();
         stopWidgetMount();
         unsubscribeQuestsStore();
+        clearFailedActivityQuests();
         resetQuestState();
     }
 });

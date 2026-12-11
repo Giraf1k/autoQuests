@@ -9,13 +9,15 @@ import { useEffect, useReducer } from "@webpack/common";
 import { t } from "./i18n";
 import { getReadyQuests } from "./quests";
 
-export type TaskKind = "video" | "play" | "stream" | "tail";
+export type TaskKind = "video" | "play" | "stream" | "activity" | "tail";
 
 export interface QuestState {
     status: "running" | "ready" | "done" | "idle";
     questName?: string;
     progress?: number;
     total?: number;
+    etaSeconds?: number;
+    isStepProgress?: boolean;
     taskKind?: TaskKind;
     readyCount?: number;
     readyQuestNames?: string[];
@@ -43,7 +45,13 @@ export function resetQuestState() {
     setQuestState({ status: "idle" });
 }
 
-export function setRunningProgress(questName: string, progress: number, total: number, taskKind: TaskKind) {
+export function setRunningProgress(
+    questName: string,
+    progress: number,
+    total: number,
+    taskKind: TaskKind,
+    options: { etaSeconds?: number; isStepProgress?: boolean; } = {}
+) {
     const readyQuests = getReadyQuests();
     const fallbackName = t().taskQuest;
     setQuestState({
@@ -51,6 +59,8 @@ export function setRunningProgress(questName: string, progress: number, total: n
         questName,
         progress,
         total,
+        etaSeconds: options.etaSeconds,
+        isStepProgress: options.isStepProgress,
         taskKind,
         readyCount: readyQuests.length,
         readyQuestNames: readyQuests.map(q => q.config?.messages?.questName ?? fallbackName)
