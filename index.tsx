@@ -8,7 +8,7 @@ import "./style.css";
 
 import definePlugin from "@utils/types";
 
-import { claimAllQuests, clearFailedActivityQuests, subscribeQuestsStore, unsubscribeQuestsStore } from "./quests";
+import { claimAllQuests, clearFailedQuests, subscribeQuestsStore, unsubscribeQuestsStore } from "./quests";
 import { SettingsOverview, startWidgetMount, stopWidgetMount } from "./QuestWidget";
 import { handleQuestsStoreChange, scheduleNextCheck, startRunner, stopRunner } from "./runners";
 import { setOnLanguageChange, setOnQuestSettingsChange, settings } from "./settings";
@@ -49,7 +49,7 @@ export default definePlugin({
         stopRunner();
         stopWidgetMount();
         unsubscribeQuestsStore();
-        clearFailedActivityQuests();
+        clearFailedQuests();
         resetQuestState();
     }
 });

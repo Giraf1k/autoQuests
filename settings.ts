@@ -17,20 +17,15 @@ export const VIDEO_TASKS = [
 
 export const GAME_TASKS = [
     "PLAY_ON_DESKTOP",
-    "STREAM_ON_DESKTOP",
-    "PLAY_ON_XBOX",
-    "PLAY_ON_PLAYSTATION"
-] as const;
-
-export const CONSOLE_PLAY_TASKS = [
-    "PLAY_ON_XBOX",
-    "PLAY_ON_PLAYSTATION"
+    "STREAM_ON_DESKTOP"
 ] as const;
 
 export const ACTIVITY_ACHIEVEMENT_TASK = "ACHIEVEMENT_IN_ACTIVITY" as const;
 
 export const IGNORED_TASKS = [
-    "PLAY_ACTIVITY"
+    "PLAY_ACTIVITY",
+    "PLAY_ON_XBOX",
+    "PLAY_ON_PLAYSTATION"
 ] as const;
 
 let onQuestSettingsChange: (() => void) | null = null;
@@ -74,7 +69,7 @@ export const settings = definePluginSettings({
     },
     completeGameQuests: {
         type: OptionType.BOOLEAN,
-        description: "Auto-complete Game, Console & Stream quests (PLAY_ON_DESKTOP / XBOX / PLAYSTATION / STREAM_ON_DESKTOP) with 1–3 min session tail",
+        description: "Auto-complete Game & Stream quests (PLAY_ON_DESKTOP / STREAM_ON_DESKTOP) with 1–3 min session tail",
         default: true,
         onChange: () => {
             onQuestSettingsChange?.();

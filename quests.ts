@@ -10,7 +10,6 @@ import { NavigationRouter, showToast, UserStore } from "@webpack/common";
 import { t } from "./i18n";
 import {
     ACTIVITY_ACHIEVEMENT_TASK,
-    CONSOLE_PLAY_TASKS,
     GAME_TASKS,
     IGNORED_TASKS,
     logger,
@@ -88,14 +87,14 @@ const fetchCurrentQuestsNative = findByCodeLazy("QUESTS_FETCH_CURRENT_QUESTS_BEG
 let cachedQuestsStore: any = null;
 let storeChangeHandler: (() => void) | null = null;
 let isStoreListenerAttached = false;
-const failedActivityQuests = new Set<string>();
+const failedQuests = new Set<string>();
 
-export function markActivityQuestFailed(questId: string) {
-    failedActivityQuests.add(questId);
+export function markQuestFailed(questId: string) {
+    failedQuests.add(questId);
 }
 
-export function clearFailedActivityQuests() {
-    failedActivityQuests.clear();
+export function clearFailedQuests() {
+    failedQuests.clear();
 }
 
 function canRunActivityQuests(): boolean {
@@ -235,6 +234,8 @@ export function getPrimaryTaskName(quest: DiscordQuest): string {
 }
 
 export function isIgnoredQuest(quest: DiscordQuest): boolean {
+    if (failedQuests.has(quest.id)) return true;
+
     const taskConfig = getQuestTaskConfig(quest);
     const tasks = taskConfig.tasks ?? {};
     const taskKeys = Object.keys(tasks);
@@ -252,7 +253,7 @@ export function isIgnoredQuest(quest: DiscordQuest): boolean {
 
     const primaryTask = getPrimaryTaskName(quest);
     if (primaryTask === ACTIVITY_ACHIEVEMENT_TASK) {
-        if (!canRunActivityQuests() || failedActivityQuests.has(quest.id)) return true;
+        if (!canRunActivityQuests()) return true;
     } else if (!hasSupportedTask) {
         const gameTitle = quest.config?.messages?.gameTitle?.toLowerCase() ?? "";
         if (gameTitle.includes("activity")) return true;
@@ -306,9 +307,8 @@ export function getQuestMeta(quest: DiscordQuest): QuestMeta {
         ?? quest.userStatus?.progress?.[taskName]?.progress
         ?? 0;
 
-    // For activity and console tasks the platform-specific app ID lives on task.applications[0]
-    const preferTaskAppId = taskKind === "activity" || (CONSOLE_PLAY_TASKS as readonly string[]).includes(taskName);
-    const appId = preferTaskAppId
+    // For activity tasks the activity application ID lives on task.applications[0]
+    const appId = taskKind === "activity"
         ? (taskObj.applications?.[0]?.id ?? quest.config?.application?.id ?? quest.id)
         : (quest.config?.application?.id
             ?? taskObj.applications?.[0]?.id

@@ -17,11 +17,11 @@ import {
     getReadyQuests,
     isQuestEnrollable,
     isQuestRunnable,
-    markActivityQuestFailed,
+    markQuestFailed,
     type QuestMeta,
     refreshQuestsFromServer
 } from "./quests";
-import { ACTIVITY_ACHIEVEMENT_TASK, CONSOLE_PLAY_TASKS, logger, settings } from "./settings";
+import { ACTIVITY_ACHIEVEMENT_TASK, logger, settings } from "./settings";
 import { setQuestState, setRunningProgress, syncReadyState } from "./state";
 
 const RunningGameStore = findByPropsLazy("getRunningGames", "getGameForPID");
@@ -106,6 +106,11 @@ function canRunQuestNow(quest: DiscordQuest, pausedGameName: string | null): boo
     return true;
 }
 
+function getHttpStatus(error: any): number | null {
+    const status = error?.status ?? error?.httpStatus ?? null;
+    return typeof status === "number" && Number.isFinite(status) ? status : null;
+}
+
 function getRetryAfterSeconds(error: any): number | null {
     const retryAfter = error?.body?.retry_after
         ?? error?.body?.retryAfter
@@ -129,7 +134,7 @@ async function enrollSingleQuest(quest: DiscordQuest, signal?: AbortSignal): Pro
         await sleep(randomInt(2000, 4200), signal);
         return true;
     } catch (err: any) {
-        const status = err?.status ?? err?.httpStatus ?? null;
+        const status = getHttpStatus(err);
         const retryAfter = getRetryAfterSeconds(err);
 
         if (status === 429 || retryAfter !== null) {
@@ -137,6 +142,9 @@ async function enrollSingleQuest(quest: DiscordQuest, signal?: AbortSignal): Pro
             enrollBlockedUntil = Math.max(enrollBlockedUntil, Date.now() + cooldownMs);
             logger.warn(`Rate limit (429) on quest enroll, pausing for ${Math.ceil(cooldownMs / 1000)}s`);
         } else {
+            if (status !== null && status >= 400 && status < 500) {
+                markQuestFailed(quest.id);
+            }
             logger.warn(`Failed to enroll in quest ${quest.id}:`, err);
         }
         return false;
@@ -290,53 +298,6 @@ async function runPlayQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortS
         signal.addEventListener("abort", cleanup, { once: true });
         FluxDispatcher.subscribe("QUESTS_SEND_HEARTBEAT_SUCCESS", onHeartbeat);
     });
-}
-
-async function runConsolePlayQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortSignal): Promise<void> {
-    let sentHeartbeat = false;
-
-    try {
-        while (!signal.aborted) {
-            const res = await RestAPI.post({
-                url: `/quests/${quest.id}/heartbeat`,
-                body: { application_id: meta.appId, terminal: false }
-            });
-            sentHeartbeat = true;
-
-            const progress = Math.floor(res.body?.progress?.[meta.taskName]?.value ?? 0);
-            const completed = Boolean(res.body?.completed_at) || progress >= meta.target;
-
-            if (completed) {
-                // Session tail (1-3 min) before ending console heartbeat session
-                const tailEndAt = Date.now() + randomInt(60_000, 180_000);
-                setRunningProgress(meta.questName, meta.target, meta.target, "tail");
-
-                while (Date.now() < tailEndAt && !signal.aborted) {
-                    const waitMs = Math.min(randomInt(55_000, 65_000), Math.max(1000, tailEndAt - Date.now()));
-                    await sleep(waitMs, signal);
-                    if (signal.aborted || Date.now() >= tailEndAt) break;
-                    await RestAPI.post({
-                        url: `/quests/${quest.id}/heartbeat`,
-                        body: { application_id: meta.appId, terminal: false }
-                    });
-                }
-                break;
-            }
-
-            setRunningProgress(meta.questName, progress, meta.target, meta.taskKind);
-            // Native ~60s heartbeat interval with slight jitter
-            const remainingMs = Math.max(1000, (meta.target - progress) * 1000);
-            const intervalMs = remainingMs <= 60_000 ? remainingMs + randomInt(1000, 3000) : randomInt(55_000, 65_000);
-            await sleep(intervalMs, signal);
-        }
-    } finally {
-        if (sentHeartbeat) {
-            await RestAPI.post({
-                url: `/quests/${quest.id}/heartbeat`,
-                body: { application_id: meta.appId, terminal: true }
-            }).catch(() => { });
-        }
-    }
 }
 
 async function runStreamQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortSignal): Promise<void> {
@@ -533,7 +494,7 @@ async function runAchievementQuest(quest: DiscordQuest, meta: QuestMeta, signal:
     const appId = meta.appId;
     if (!/^[1-9]\d{0,19}$/.test(appId)) {
         logger.warn(`Invalid activity appId for quest "${meta.questName}": ${appId}`);
-        markActivityQuestFailed(quest.id);
+        markQuestFailed(quest.id);
         return;
     }
 
@@ -582,12 +543,12 @@ async function runAchievementQuest(quest: DiscordQuest, meta: QuestMeta, signal:
             createdNewAuthorization = Boolean(authCode) && !hadAuthorization;
         } catch (err) {
             logger.warn(`Activity OAuth2 authorization failed for "${meta.questName}":`, err);
-            markActivityQuestFailed(quest.id);
+            markQuestFailed(quest.id);
             return;
         }
 
         if (!authCode || signal.aborted) {
-            if (!signal.aborted) markActivityQuestFailed(quest.id);
+            if (!signal.aborted) markQuestFailed(quest.id);
             return;
         }
 
@@ -598,7 +559,7 @@ async function runAchievementQuest(quest: DiscordQuest, meta: QuestMeta, signal:
             logger.warn(`Activity backend auth failed for "${meta.questName}": ${authResult.error}`);
             // Mark unsupported/custom backends so we don't retry them in a loop
             if (authResult.status && authResult.status >= 400 && authResult.status < 500) {
-                markActivityQuestFailed(quest.id);
+                markQuestFailed(quest.id);
             }
             return;
         }
@@ -633,7 +594,7 @@ async function runAchievementQuest(quest: DiscordQuest, meta: QuestMeta, signal:
             if (!progressRes.success) {
                 logger.warn(`Activity progress step ${nextStep}/${totalSteps} failed for "${meta.questName}": ${progressRes.error}`);
                 if (progressRes.status && progressRes.status >= 400 && progressRes.status < 500) {
-                    markActivityQuestFailed(quest.id);
+                    markQuestFailed(quest.id);
                 }
                 return;
             }
@@ -772,25 +733,36 @@ export async function checkAndRunQuests(options: { manual?: boolean; } = {}): Pr
             isStepProgress: meta.taskKind === "activity"
         });
 
+        let nextDelayMs: number | undefined;
         try {
             if (meta.taskName === "WATCH_VIDEO" || meta.taskName === "WATCH_VIDEO_ON_MOBILE") {
                 await runVideoQuest(activeQuest, meta, controller.signal);
             } else if (meta.taskName === "PLAY_ON_DESKTOP") {
                 await runPlayQuest(activeQuest, meta, controller.signal);
-            } else if ((CONSOLE_PLAY_TASKS as readonly string[]).includes(meta.taskName)) {
-                await runConsolePlayQuest(activeQuest, meta, controller.signal);
             } else if (meta.taskName === "STREAM_ON_DESKTOP") {
                 await runStreamQuest(activeQuest, meta, controller.signal);
             } else if (meta.taskName === ACTIVITY_ACHIEVEMENT_TASK) {
                 await runAchievementQuest(activeQuest, meta, controller.signal);
             }
-        } catch (e) {
-            logger.error("Quest execution failed:", e);
+        } catch (e: any) {
+            const status = getHttpStatus(e);
+            const retryAfter = getRetryAfterSeconds(e);
+
+            if (status === 429 || retryAfter !== null) {
+                nextDelayMs = (retryAfter ?? 60) * 1000 + randomInt(1000, 3000);
+                logger.warn(`Rate limit (429) during quest "${meta.questName}", pausing for ${Math.ceil(nextDelayMs / 1000)}s`);
+            } else if (status !== null && status >= 400 && status < 500) {
+                // Prevent spamming rejected requests in a retry loop
+                markQuestFailed(activeQuest.id);
+                logger.warn(`Quest "${meta.questName}" rejected by Discord (HTTP ${status}); skipping for this session.`);
+            } else {
+                logger.error("Quest execution failed:", e);
+            }
         } finally {
             if (activeAbort === controller) activeAbort = null;
             isRunning = false;
             // Randomized pause up to 1 minute between consecutive quests
-            if (!isStopped) scheduleNextCheck(randomInt(25_000, 60_000));
+            if (!isStopped) scheduleNextCheck(nextDelayMs ?? randomInt(25_000, 60_000));
         }
     } catch (e) {
         logger.error("checkAndRunQuests failed:", e);
