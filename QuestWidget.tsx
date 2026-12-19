@@ -100,7 +100,7 @@ function QuestWidget() {
 
             {state.status === "done" && !hasReady && (
                 <div className="vc-aquests-done-text" style={{ margin: "4px 0" }}>
-                    {str.allDone}
+                    {state.pausedGameName ? str.pausedGame(state.pausedGameName) : str.allDone}
                 </div>
             )}
 

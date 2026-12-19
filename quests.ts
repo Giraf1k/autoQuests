@@ -10,6 +10,7 @@ import { NavigationRouter, showToast, UserStore } from "@webpack/common";
 import { t } from "./i18n";
 import {
     ACTIVITY_ACHIEVEMENT_TASK,
+    CONSOLE_PLAY_TASKS,
     GAME_TASKS,
     IGNORED_TASKS,
     logger,
@@ -47,10 +48,12 @@ export interface DiscordQuest {
         };
         taskConfig?: {
             taskType?: string;
+            joinOperator?: string;
             tasks?: Record<string, QuestTaskInfo>;
         };
         taskConfigV2?: {
             taskType?: string;
+            joinOperator?: string;
             tasks?: Record<string, QuestTaskInfo>;
         };
         rewardsConfig?: {
@@ -157,7 +160,10 @@ export function unsubscribeQuestsStore() {
 
 export async function refreshQuestsFromServer(): Promise<void> {
     try {
-        await fetchCurrentQuestsNative();
+        await Promise.race([
+            Promise.resolve(fetchCurrentQuestsNative()),
+            new Promise<void>(resolve => setTimeout(resolve, 3500))
+        ]);
     } catch { }
 }
 
@@ -210,24 +216,44 @@ export function hasOrbsReward(quest: DiscordQuest): boolean {
     });
 }
 
+export function getQuestTaskConfig(quest: DiscordQuest) {
+    const v2 = quest.config?.taskConfigV2;
+    if (v2?.tasks && Object.keys(v2.tasks).length > 0) return v2;
+    const v1 = quest.config?.taskConfig;
+    if (v1?.tasks && Object.keys(v1.tasks).length > 0) return v1;
+    return v2 ?? v1 ?? {};
+}
+
+export function getQuestTasks(quest: DiscordQuest): Record<string, QuestTaskInfo> {
+    return getQuestTaskConfig(quest).tasks ?? {};
+}
+
 export function getPrimaryTaskName(quest: DiscordQuest): string {
-    const tasks = quest.config?.taskConfig?.tasks ?? quest.config?.taskConfigV2?.tasks ?? {};
+    const tasks = getQuestTasks(quest);
     const supported = getSupportedTasks();
     return supported.find(t => tasks[t] != null) ?? Object.keys(tasks)[0] ?? "";
 }
 
 export function isIgnoredQuest(quest: DiscordQuest): boolean {
-    const taskConfig = quest.config?.taskConfig ?? quest.config?.taskConfigV2 ?? {};
+    const taskConfig = getQuestTaskConfig(quest);
     const tasks = taskConfig.tasks ?? {};
     const taskKeys = Object.keys(tasks);
+    const supported = getSupportedTasks();
+    const hasSupportedTask = supported.some(t => tasks[t] != null);
 
-    if (taskKeys.some(t => (IGNORED_TASKS as readonly string[]).includes(t))) return true;
-    if (taskConfig.taskType === "PLAY_ACTIVITY") return true;
+    // Reject AND-quests only if they require an unsupported/ignored task; for OR-quests allow any supported task
+    const isAndJoin = taskConfig.joinOperator?.toLowerCase() === "and" && taskKeys.length > 1;
+    if (isAndJoin && taskKeys.some(t => !supported.includes(t))) return true;
 
-    const isActivityAchievement = tasks[ACTIVITY_ACHIEVEMENT_TASK] != null;
-    if (isActivityAchievement) {
+    if (!hasSupportedTask) {
+        if (taskKeys.some(t => (IGNORED_TASKS as readonly string[]).includes(t))) return true;
+        if (taskConfig.taskType === "PLAY_ACTIVITY") return true;
+    }
+
+    const primaryTask = getPrimaryTaskName(quest);
+    if (primaryTask === ACTIVITY_ACHIEVEMENT_TASK) {
         if (!canRunActivityQuests() || failedActivityQuests.has(quest.id)) return true;
-    } else {
+    } else if (!hasSupportedTask) {
         const gameTitle = quest.config?.messages?.gameTitle?.toLowerCase() ?? "";
         if (gameTitle.includes("activity")) return true;
     }
@@ -240,7 +266,7 @@ export function isIgnoredQuest(quest: DiscordQuest): boolean {
 }
 
 export function isQuestSupported(quest: DiscordQuest): boolean {
-    const tasks = quest.config?.taskConfig?.tasks ?? quest.config?.taskConfigV2?.tasks ?? {};
+    const tasks = getQuestTasks(quest);
     return getSupportedTasks().some(t => tasks[t] != null);
 }
 
@@ -265,8 +291,7 @@ export function isQuestRunnable(quest: DiscordQuest): boolean {
 }
 
 export function getQuestMeta(quest: DiscordQuest): QuestMeta {
-    const taskConfig = quest.config?.taskConfig ?? quest.config?.taskConfigV2 ?? {};
-    const tasks = taskConfig.tasks ?? {};
+    const tasks = getQuestTasks(quest);
     const taskName = getPrimaryTaskName(quest);
     const taskObj = tasks[taskName] ?? {};
 
@@ -281,8 +306,9 @@ export function getQuestMeta(quest: DiscordQuest): QuestMeta {
         ?? quest.userStatus?.progress?.[taskName]?.progress
         ?? 0;
 
-    // For ACHIEVEMENT_IN_ACTIVITY the embedded app ID lives on task.applications[0]
-    const appId = taskKind === "activity"
+    // For activity and console tasks the platform-specific app ID lives on task.applications[0]
+    const preferTaskAppId = taskKind === "activity" || (CONSOLE_PLAY_TASKS as readonly string[]).includes(taskName);
+    const appId = preferTaskAppId
         ? (taskObj.applications?.[0]?.id ?? quest.config?.application?.id ?? quest.id)
         : (quest.config?.application?.id
             ?? taskObj.applications?.[0]?.id

@@ -21,7 +21,7 @@ import {
     type QuestMeta,
     refreshQuestsFromServer
 } from "./quests";
-import { ACTIVITY_ACHIEVEMENT_TASK, logger } from "./settings";
+import { ACTIVITY_ACHIEVEMENT_TASK, CONSOLE_PLAY_TASKS, logger, settings } from "./settings";
 import { setQuestState, setRunningProgress, syncReadyState } from "./state";
 
 const RunningGameStore = findByPropsLazy("getRunningGames", "getGameForPID");
@@ -87,17 +87,20 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     });
 }
 
-function hasRealRunningGame(): boolean {
+function getActiveRealGameName(): string | null {
+    if (!settings.store.pauseWhilePlaying) return null;
     try {
         const games = RunningGameStore?.getRunningGames?.();
-        return Array.isArray(games) && games.length > 0;
+        if (!Array.isArray(games)) return null;
+        const visibleGame = games.find((g: any) => g && !g.hidden);
+        return visibleGame ? String(visibleGame.name || visibleGame.processName || "Game") : null;
     } catch {
-        return false;
+        return null;
     }
 }
 
-function canRunQuestNow(quest: DiscordQuest, realGameActive: boolean): boolean {
-    if (realGameActive && getPrimaryTaskName(quest) === "PLAY_ON_DESKTOP") {
+function canRunQuestNow(quest: DiscordQuest, pausedGameName: string | null): boolean {
+    if (pausedGameName && getPrimaryTaskName(quest) === "PLAY_ON_DESKTOP") {
         return false;
     }
     return true;
@@ -184,11 +187,11 @@ async function runVideoQuest(quest: DiscordQuest, meta: QuestMeta, signal: Abort
 }
 
 async function runPlayQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortSignal): Promise<void> {
-    if (hasRealRunningGame()) return;
+    if (getActiveRealGameName()) return;
 
     const pid = randomInt(1000, 31000);
     const res = await RestAPI.get({ url: `/applications/public?application_ids=${meta.appId}` });
-    if (signal.aborted || hasRealRunningGame()) return;
+    if (signal.aborted || getActiveRealGameName()) return;
 
     const appData = res.body?.[0];
     const resolvedName = appData?.name || meta.appName;
@@ -210,18 +213,27 @@ async function runPlayQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortS
         start: Date.now()
     };
 
+    const hadOwnGetRunningGames = Object.prototype.hasOwnProperty.call(RunningGameStore, "getRunningGames");
+    const hadOwnGetGameForPID = Object.prototype.hasOwnProperty.call(RunningGameStore, "getGameForPID");
     const originalGetRunningGames = RunningGameStore.getRunningGames;
     const originalGetGameForPID = RunningGameStore.getGameForPID;
-    const realGames = RunningGameStore.getRunningGames();
+    const getRealGames = (): any[] => {
+        try {
+            const list = originalGetRunningGames.call(RunningGameStore);
+            return Array.isArray(list) ? list.filter((g: any) => g && g.pid !== pid) : [];
+        } catch {
+            return [];
+        }
+    };
 
-    RunningGameStore.getRunningGames = () => [fakeGame];
-    RunningGameStore.getGameForPID = (p: number) => (p === pid ? fakeGame : undefined);
+    RunningGameStore.getRunningGames = () => [...getRealGames(), fakeGame];
+    RunningGameStore.getGameForPID = (p: number) => (p === pid ? fakeGame : originalGetGameForPID.call(RunningGameStore, p));
 
     FluxDispatcher.dispatch({
         type: "RUNNING_GAMES_CHANGE",
-        removed: realGames,
+        removed: [],
         added: [fakeGame],
-        games: [fakeGame]
+        games: RunningGameStore.getRunningGames()
     });
 
     await new Promise<void>(resolve => {
@@ -238,13 +250,19 @@ async function runPlayQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortS
             }
             signal.removeEventListener("abort", cleanup);
             FluxDispatcher.unsubscribe("QUESTS_SEND_HEARTBEAT_SUCCESS", onHeartbeat);
-            RunningGameStore.getRunningGames = originalGetRunningGames;
-            RunningGameStore.getGameForPID = originalGetGameForPID;
+
+            if (hadOwnGetRunningGames) RunningGameStore.getRunningGames = originalGetRunningGames;
+            else delete RunningGameStore.getRunningGames;
+
+            if (hadOwnGetGameForPID) RunningGameStore.getGameForPID = originalGetGameForPID;
+            else delete RunningGameStore.getGameForPID;
+
+            const restoredGames = getRealGames();
             FluxDispatcher.dispatch({
                 type: "RUNNING_GAMES_CHANGE",
                 removed: [fakeGame],
-                added: realGames,
-                games: realGames
+                added: [],
+                games: restoredGames
             });
             resolve();
         };
@@ -272,6 +290,53 @@ async function runPlayQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortS
         signal.addEventListener("abort", cleanup, { once: true });
         FluxDispatcher.subscribe("QUESTS_SEND_HEARTBEAT_SUCCESS", onHeartbeat);
     });
+}
+
+async function runConsolePlayQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortSignal): Promise<void> {
+    let sentHeartbeat = false;
+
+    try {
+        while (!signal.aborted) {
+            const res = await RestAPI.post({
+                url: `/quests/${quest.id}/heartbeat`,
+                body: { application_id: meta.appId, terminal: false }
+            });
+            sentHeartbeat = true;
+
+            const progress = Math.floor(res.body?.progress?.[meta.taskName]?.value ?? 0);
+            const completed = Boolean(res.body?.completed_at) || progress >= meta.target;
+
+            if (completed) {
+                // Session tail (1-3 min) before ending console heartbeat session
+                const tailEndAt = Date.now() + randomInt(60_000, 180_000);
+                setRunningProgress(meta.questName, meta.target, meta.target, "tail");
+
+                while (Date.now() < tailEndAt && !signal.aborted) {
+                    const waitMs = Math.min(randomInt(55_000, 65_000), Math.max(1000, tailEndAt - Date.now()));
+                    await sleep(waitMs, signal);
+                    if (signal.aborted || Date.now() >= tailEndAt) break;
+                    await RestAPI.post({
+                        url: `/quests/${quest.id}/heartbeat`,
+                        body: { application_id: meta.appId, terminal: false }
+                    });
+                }
+                break;
+            }
+
+            setRunningProgress(meta.questName, progress, meta.target, meta.taskKind);
+            // Native ~60s heartbeat interval with slight jitter
+            const remainingMs = Math.max(1000, (meta.target - progress) * 1000);
+            const intervalMs = remainingMs <= 60_000 ? remainingMs + randomInt(1000, 3000) : randomInt(55_000, 65_000);
+            await sleep(intervalMs, signal);
+        }
+    } finally {
+        if (sentHeartbeat) {
+            await RestAPI.post({
+                url: `/quests/${quest.id}/heartbeat`,
+                body: { application_id: meta.appId, terminal: true }
+            }).catch(() => { });
+        }
+    }
 }
 
 async function runStreamQuest(quest: DiscordQuest, meta: QuestMeta, signal: AbortSignal): Promise<void> {
@@ -612,8 +677,8 @@ export function handleQuestsStoreChange() {
 
     // React to newly arrived quests in the store without spamming network requests (2.5s debounce)
     if (isStopped || isRunning || isChecking) return;
-    const realGameActive = hasRealRunningGame();
-    const hasPending = getAllQuests().some(q => (isQuestEnrollable(q) || isQuestRunnable(q)) && canRunQuestNow(q, realGameActive));
+    const pausedGameName = getActiveRealGameName();
+    const hasPending = getAllQuests().some(q => (isQuestEnrollable(q) || isQuestRunnable(q)) && canRunQuestNow(q, pausedGameName));
     if (!hasPending) return;
 
     if (storeDebounceId) clearTimeout(storeDebounceId);
@@ -648,31 +713,50 @@ export async function checkAndRunQuests(options: { manual?: boolean; } = {}): Pr
             return;
         }
 
-        const realGameActive = hasRealRunningGame();
+        const pausedGameName = getActiveRealGameName();
 
         // 1. Prefer an already enrolled quest we can safely run right now
-        let activeQuest = allQuests.find(q => isQuestRunnable(q) && canRunQuestNow(q, realGameActive));
+        let activeQuest = allQuests.find(q => isQuestRunnable(q) && canRunQuestNow(q, pausedGameName));
 
         // 2. Otherwise enroll only the single next quest we intend to run now (no batch enrolling)
         if (!activeQuest) {
-            const nextToEnroll = allQuests.find(q => isQuestEnrollable(q) && canRunQuestNow(q, realGameActive));
+            const nextToEnroll = allQuests.find(q => isQuestEnrollable(q) && canRunQuestNow(q, pausedGameName));
             if (nextToEnroll) {
-                const enrolled = await enrollSingleQuest(nextToEnroll);
-                if (isStopped) return;
-                if (enrolled) {
-                    allQuests = getAllQuests();
-                    activeQuest = allQuests.find(q => q.id === nextToEnroll.id && isQuestRunnable(q))
-                        ?? allQuests.find(q => isQuestRunnable(q) && canRunQuestNow(q, hasRealRunningGame()));
+                if (Date.now() < enrollBlockedUntil) {
+                    if (options.manual) {
+                        const waitSec = Math.max(1, Math.ceil((enrollBlockedUntil - Date.now()) / 1000));
+                        showToast({ text: t().toastRateLimited(waitSec) });
+                    }
+                } else {
+                    const enrolled = await enrollSingleQuest(nextToEnroll);
+                    if (isStopped) return;
+                    if (enrolled) {
+                        allQuests = getAllQuests();
+                        activeQuest = allQuests.find(q => q.id === nextToEnroll.id && isQuestRunnable(q));
+                        // If gateway hasn't updated QuestsStore yet, pull fresh quest state explicitly
+                        if (!activeQuest) {
+                            await refreshQuestsFromServer();
+                            if (isStopped) return;
+                            allQuests = getAllQuests();
+                            activeQuest = allQuests.find(q => q.id === nextToEnroll.id && isQuestRunnable(q))
+                                ?? allQuests.find(q => isQuestRunnable(q) && canRunQuestNow(q, getActiveRealGameName()));
+                        }
+                    }
                 }
             }
         }
 
         if (!activeQuest) {
-            const fallbackName = t().taskQuest;
-            const readyQuestNames = readyQuests.map(q => q.config?.messages?.questName ?? fallbackName);
+            const str = t();
+            const hasPausedGameQuest = Boolean(pausedGameName) && allQuests.some(q => isQuestEnrollable(q) || isQuestRunnable(q));
+            if (options.manual && hasPausedGameQuest && pausedGameName) {
+                showToast({ text: str.toastPausedByGame(pausedGameName) });
+            }
+
+            const readyQuestNames = readyQuests.map(q => q.config?.messages?.questName ?? str.taskQuest);
             setQuestState(readyQuests.length > 0
                 ? { status: "ready", readyCount: readyQuests.length, readyQuestNames }
-                : { status: "done", readyCount: 0, readyQuestNames: [] }
+                : { status: "done", readyCount: 0, readyQuestNames: [], pausedGameName: hasPausedGameQuest ? (pausedGameName ?? undefined) : undefined }
             );
             scheduleNextCheck();
             return;
@@ -693,6 +777,8 @@ export async function checkAndRunQuests(options: { manual?: boolean; } = {}): Pr
                 await runVideoQuest(activeQuest, meta, controller.signal);
             } else if (meta.taskName === "PLAY_ON_DESKTOP") {
                 await runPlayQuest(activeQuest, meta, controller.signal);
+            } else if ((CONSOLE_PLAY_TASKS as readonly string[]).includes(meta.taskName)) {
+                await runConsolePlayQuest(activeQuest, meta, controller.signal);
             } else if (meta.taskName === "STREAM_ON_DESKTOP") {
                 await runStreamQuest(activeQuest, meta, controller.signal);
             } else if (meta.taskName === ACTIVITY_ACHIEVEMENT_TASK) {

@@ -17,7 +17,14 @@ export const VIDEO_TASKS = [
 
 export const GAME_TASKS = [
     "PLAY_ON_DESKTOP",
-    "STREAM_ON_DESKTOP"
+    "STREAM_ON_DESKTOP",
+    "PLAY_ON_XBOX",
+    "PLAY_ON_PLAYSTATION"
+] as const;
+
+export const CONSOLE_PLAY_TASKS = [
+    "PLAY_ON_XBOX",
+    "PLAY_ON_PLAYSTATION"
 ] as const;
 
 export const ACTIVITY_ACHIEVEMENT_TASK = "ACHIEVEMENT_IN_ACTIVITY" as const;
@@ -67,7 +74,7 @@ export const settings = definePluginSettings({
     },
     completeGameQuests: {
         type: OptionType.BOOLEAN,
-        description: "Auto-complete Game & Stream quests (PLAY_ON_DESKTOP / STREAM_ON_DESKTOP) with 1–3 min session tail",
+        description: "Auto-complete Game, Console & Stream quests (PLAY_ON_DESKTOP / XBOX / PLAYSTATION / STREAM_ON_DESKTOP) with 1–3 min session tail",
         default: true,
         onChange: () => {
             onQuestSettingsChange?.();
@@ -76,6 +83,14 @@ export const settings = definePluginSettings({
     completeActivityQuests: {
         type: OptionType.BOOLEAN,
         description: "Auto-complete Activity achievement quests (ACHIEVEMENT_IN_ACTIVITY) with realistic stepped delays (desktop only, higher detection risk)",
+        default: false,
+        onChange: () => {
+            onQuestSettingsChange?.();
+        }
+    },
+    pauseWhilePlaying: {
+        type: OptionType.BOOLEAN,
+        description: "Pause PLAY_ON_DESKTOP quests while a real (non-hidden) game is running",
         default: false,
         onChange: () => {
             onQuestSettingsChange?.();

@@ -14,6 +14,7 @@ export type TaskKind = "video" | "play" | "stream" | "activity" | "tail";
 export interface QuestState {
     status: "running" | "ready" | "done" | "idle";
     questName?: string;
+    pausedGameName?: string;
     progress?: number;
     total?: number;
     etaSeconds?: number;
